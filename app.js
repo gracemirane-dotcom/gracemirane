@@ -19,6 +19,7 @@
     earnedBadges: {}, // { agency: true, ... }
     pledgeChecks: {}, // { agency: [false, false, false], ... }
     missionChoice: {}, // { agency: number }
+    missionProgress: {}, // { agency: { pickedOrder: number[], wrongIndex: number | null, showHint: boolean, completed: boolean } }
     studentName: "",
     signatureStrokes: [], // [[{ x: 0..1, y: 0..1 }, ...], ...]
     toastMessage: "",
@@ -26,6 +27,7 @@
     certAlertField: "", // "" | "name" | "sign" | "both"
     comicIndex: 0,
     comicMode: "lesson", // "lesson" | "gallery"
+    missionMode: "lesson", // "lesson" | "gallery"
     soundEnabled: true
   };
 
@@ -239,10 +241,7 @@
     const content = hasImg
       ? '<img src="' + escapeHtml(badge.image) + '" alt="' + escapeHtml(badge.name) + '" />'
       : "<span>" + escapeHtml(badge.name) + "</span>";
-    const credit =
-      hasImg && badge.isAiGenerated && showAiCredit !== false
-        ? '<p class="ai-credit">' + escapeHtml(DATA.aiCreditText) + "</p>"
-        : "";
+    const credit = "";
     return (
       '<div class="badge-wrap">' +
       '<div class="badge-slot ' +
@@ -391,7 +390,10 @@
       "</div>" +
       '<div class="start-cta-group">' +
       '<button type="button" class="btn btn--primary start-cta" data-action="go-board">보드게임 시작하기</button>' +
+      '<div class="start-sub-actions">' +
       '<button type="button" class="btn btn--secondary btn--sm start-gallery-btn" data-action="go-comic-gallery">만화 모아보기</button>' +
+      '<button type="button" class="btn btn--secondary btn--sm start-gallery-btn" data-action="go-mission-gallery">미션 모아보기</button>' +
+      "</div>" +
       "</div>" +
       "</div>" +
       "</div>" +
@@ -449,6 +451,73 @@
       cardsHtml +
       "</div>" +
       '<p class="ai-credit gallery-ai-credit">그림·목소리: 생성형 AI로 제작</p>' +
+      "</div>" +
+      '<div class="bottom-bar bottom-bar--center">' +
+      '<button type="button" class="btn btn--secondary" data-action="go-start">처음으로 돌아가기</button>' +
+      "</div>" +
+      "</section>"
+    );
+  }
+
+  // ---------------- 화면 1-3: 미션 모아보기 (진행·배지에 영향 없음) ----------------
+  function getMissionGalleryEmoji(value) {
+    const map = {
+      agency: "📋",
+      purpose: "🔔",
+      inclusion: "💬",
+      safety: "🙈",
+      transparency: "🗂️"
+    };
+    return map[value.id] || "🎮";
+  }
+
+  function renderMissionGalleryScreen() {
+    const cardsHtml = DATA.values
+      .filter(hasMission)
+      .map(function (v) {
+        const styleVars =
+          "--gal-soft:" +
+          v.colorSoft +
+          ";--gal-color:" +
+          v.color +
+          ";--gal-top:" +
+          v.colorTop +
+          ";--gal-ink:" +
+          v.ink +
+          ";";
+        return (
+          '<button type="button" class="gallery-card mission-gallery-card" style="' +
+          styleVars +
+          '" data-action="open-gallery-mission" data-value-id="' +
+          escapeHtml(v.id) +
+          '">' +
+          '<div class="mission-gallery-emoji-wrap" aria-hidden="true">' +
+          '<span class="mission-gallery-emoji">' +
+          escapeHtml(getMissionGalleryEmoji(v)) +
+          "</span>" +
+          "</div>" +
+          '<span class="mission-gallery-value">' +
+          escapeHtml(v.name) +
+          "</span>" +
+          '<span class="mission-gallery-title">' +
+          escapeHtml(v.mission.title) +
+          "</span>" +
+          "</button>"
+        );
+      })
+      .join("");
+
+    return (
+      '<section class="screen screen--gallery">' +
+      renderTopbar(null) +
+      '<div class="clay-card gallery-card-shell">' +
+      '<div class="gallery-header">' +
+      '<h1 class="gallery-title">미션 모아보기</h1>' +
+      '<p class="gallery-desc">해보고 싶은 상황 미션을 골라 보세요. 배지 진행에는 영향이 없어요.</p>' +
+      "</div>" +
+      '<div class="gallery-grid mission-gallery-grid" aria-label="5개의 상황 미션">' +
+      cardsHtml +
+      "</div>" +
       "</div>" +
       '<div class="bottom-bar bottom-bar--center">' +
       '<button type="button" class="btn btn--secondary" data-action="go-start">처음으로 돌아가기</button>' +
@@ -819,8 +888,758 @@
   }
 
   // ---------------- 화면 5: 상황 미션 (data.js 채우면 자동 표시) ----------------
+  function getMissionProgressKey(valueId) {
+    return state.missionMode === "gallery" ? "gallery:" + valueId : valueId;
+  }
+
+  function getMissionProgress(valueId) {
+    const key = getMissionProgressKey(valueId);
+    if (!state.missionProgress[key]) {
+      state.missionProgress[key] = {
+        pickedOrder: [],
+        closedIndices: [],
+        pickedIndex: null,
+        hiddenIndices: [],
+        placed: {},
+        selectedCardIndex: null,
+        wrongIndex: null,
+        wrongBinId: null,
+        showHint: false,
+        completed: false
+      };
+    }
+    return state.missionProgress[key];
+  }
+
+  function replayShake(el) {
+    if (!el) {
+      return;
+    }
+    el.classList.remove("is-wrong");
+    void el.offsetWidth;
+    el.classList.add("is-wrong");
+  }
+
+  function renderMissionResultBox(prog, mission, waitText) {
+    const isGallery = state.missionMode === "gallery";
+    const btnAttr = isGallery
+      ? 'data-action="go-mission-gallery"'
+      : 'data-action="go-step" data-step="pledge"';
+    const btnLabel = isGallery ? "모아보기로" : "약속 보러 가기";
+
+    if (prog.completed) {
+      return (
+        '<div class="mission-result-box is-done" role="status">' +
+        '<div class="mission-result-copy">' +
+        '<span class="mission-done-badge">미션 완료!</span>' +
+        '<p class="mission-learned-text">' +
+        escapeHtml(mission.learned || "") +
+        "</p>" +
+        "</div>" +
+        '<button type="button" class="btn btn--primary mission-next-btn" ' +
+        btnAttr +
+        ">" +
+        btnLabel +
+        "</button>" +
+        "</div>"
+      );
+    }
+
+    if (prog.showHint) {
+      return (
+        '<div class="mission-result-box is-hint" role="status">' +
+        '<div class="mission-result-copy">' +
+        '<span class="mission-hint-pill">힌트</span>' +
+        '<p class="mission-hint-text">' +
+        escapeHtml(mission.hint || "") +
+        "</p>" +
+        "</div>" +
+        '<button type="button" class="btn btn--primary mission-next-btn" disabled>' +
+        btnLabel +
+        "</button>" +
+        "</div>"
+      );
+    }
+
+    return (
+      '<div class="mission-result-box" role="status">' +
+      '<div class="mission-result-copy">' +
+      '<p class="mission-guide-wait">' +
+      escapeHtml(waitText) +
+      "</p>" +
+      "</div>" +
+      '<button type="button" class="btn btn--primary mission-next-btn" disabled>' +
+      btnLabel +
+      "</button>" +
+      "</div>"
+    );
+  }
+
+  function renderMissionShell(value, topRightHtml, debotBodyHtml, resultHtml) {
+    const mission = value.mission;
+    const isGallery = state.missionMode === "gallery";
+    const subRowHtml = isGallery
+      ? '<div class="mission-gallery-bar">' +
+        '<span class="mission-gallery-note">' +
+        escapeHtml(value.name) +
+        " · 모아보기 체험 (배지 진행에는 영향이 없어요)</span>" +
+        '<button type="button" class="btn btn--secondary btn--sm mission-gallery-exit" data-action="go-mission-gallery">모아보기로</button>' +
+        "</div>"
+      : renderStepRow(value, "mission");
+
+    return (
+      '<section class="screen screen--mission" style="--value-soft:' +
+      value.colorSoft +
+      ";--value-color:" +
+      value.color +
+      ";--value-top:" +
+      value.colorTop +
+      ";--value-ink:" +
+      value.ink +
+      ';">' +
+      renderTopbar(isGallery ? null : value.id) +
+      subRowHtml +
+      '<div class="clay-card mission-shell">' +
+      '<div class="mission-top-head">' +
+      '<span class="mission-tag-pill">' +
+      escapeHtml(mission.tag || "미션") +
+      "</span>" +
+      '<h1 class="mission-main-title">' +
+      escapeHtml(mission.title || value.name + " 상황 미션") +
+      "</h1>" +
+      "</div>" +
+      '<div class="mission-intro">' +
+      '<p class="mission-situation">' +
+      escapeHtml(mission.prompt) +
+      "</p>" +
+      '<p class="mission-instruction">' +
+      escapeHtml(mission.instruction || "") +
+      "</p>" +
+      "</div>" +
+      '<div class="debot-frame" aria-label="디벗 체험 화면">' +
+      '<div class="debot-topbar">' +
+      '<span class="debot-dots" aria-hidden="true"><span></span><span></span><span></span></span>' +
+      '<span class="debot-app-name">' +
+      escapeHtml(mission.deviceTitle || "디벗 학습 화면") +
+      "</span>" +
+      topRightHtml +
+      "</div>" +
+      debotBodyHtml +
+      "</div>" +
+      resultHtml +
+      "</div>" +
+      "</section>"
+    );
+  }
+
+  function renderOrderMissionScreen(value) {
+    const mission = value.mission;
+    const items = mission.items || [];
+    const total = items.length;
+    const prog = getMissionProgress(value.id);
+    const displayOrder =
+      Array.isArray(mission.displayOrder) && mission.displayOrder.length === total
+        ? mission.displayOrder
+        : items.map(function (_, i) {
+            return i;
+          });
+    const nextNum = prog.pickedOrder.length + 1;
+
+    const slotsHtml = items
+      .map(function (_, i) {
+        const slotNum = i + 1;
+        const pickedItemIdx = prog.pickedOrder[i];
+        const isFilled = pickedItemIdx !== undefined;
+        const isNext = !prog.completed && slotNum === nextNum;
+        const sep = i < total - 1 ? '<span class="order-slot-sep" aria-hidden="true">›</span>' : "";
+        return (
+          '<span class="order-slot ' +
+          (isFilled ? "is-filled" : isNext ? "is-next" : "") +
+          '">' +
+          (isFilled ? escapeHtml(items[pickedItemIdx].emoji) : slotNum) +
+          "</span>" +
+          sep
+        );
+      })
+      .join("");
+
+    const cardsHtml = displayOrder
+      .map(function (itemIdx) {
+        const item = items[itemIdx];
+        const pickedPos = prog.pickedOrder.indexOf(itemIdx);
+        const isDone = pickedPos !== -1;
+        const isWrong = prog.wrongIndex === itemIdx;
+        const badgeContent = isDone ? pickedPos + 1 + " ✓" : "?";
+        return (
+          '<button type="button" class="order-card ' +
+          (isDone ? "is-correct" : "") +
+          (isWrong ? " is-wrong" : "") +
+          '" data-action="pick-order-item" data-item-index="' +
+          itemIdx +
+          '"' +
+          (isDone || prog.completed ? " disabled" : "") +
+          ">" +
+          '<span class="order-card-badge" aria-hidden="true">' +
+          badgeContent +
+          "</span>" +
+          '<span class="order-card-emoji" aria-hidden="true">' +
+          escapeHtml(item.emoji) +
+          "</span>" +
+          '<span class="order-card-text">' +
+          escapeHtml(item.text) +
+          "</span>" +
+          "</button>"
+        );
+      })
+      .join("");
+
+    return renderMissionShell(
+      value,
+      '<div class="order-slots" aria-label="순서 진행 칸">' + slotsHtml + "</div>",
+      '<div class="order-grid">' + cardsHtml + "</div>",
+      renderMissionResultBox(prog, mission, nextNum + "번에 알맞은 카드를 눌러 보세요.")
+    );
+  }
+
+  // 합목적성: 공부와 상관없는 알림 닫기
+  function renderNotificationsMissionScreen(value) {
+    const mission = value.mission;
+    const items = mission.items || [];
+    const prog = getMissionProgress(value.id);
+    const totalToClose = items.filter(function (it) {
+      return Boolean(it.shouldClose);
+    }).length;
+    const closedCount = prog.closedIndices.length;
+    const displayOrder =
+      Array.isArray(mission.displayOrder) && mission.displayOrder.length === items.length
+        ? mission.displayOrder
+        : items.map(function (_, i) {
+            return i;
+          });
+
+    const listHtml = displayOrder
+      .map(function (itemIdx) {
+        const item = items[itemIdx];
+        const isClosed = prog.closedIndices.indexOf(itemIdx) !== -1;
+        const isWrong = prog.wrongIndex === itemIdx;
+        const rowClass =
+          "notif-item" +
+          (isClosed ? " is-closed" : "") +
+          (isWrong ? " is-wrong" : "") +
+          (prog.completed && !item.shouldClose ? " is-kept" : "");
+        const rightBtn = isClosed
+          ? '<span class="notif-done-pill" aria-label="닫음">닫았어요 ✓</span>'
+          : prog.completed && !item.shouldClose
+          ? '<span class="notif-kept-pill">수업 알림 ✓</span>'
+          : '<button type="button" class="notif-close-btn" data-action="close-notification" data-item-index="' +
+            itemIdx +
+            '" aria-label="' +
+            escapeHtml(item.text) +
+            ' 알림 닫기">✕</button>';
+
+        return (
+          '<div class="' +
+          rowClass +
+          '" data-notif-index="' +
+          itemIdx +
+          '">' +
+          '<span class="notif-emoji" aria-hidden="true">' +
+          escapeHtml(item.emoji) +
+          "</span>" +
+          '<span class="notif-text">' +
+          escapeHtml(item.text) +
+          "</span>" +
+          rightBtn +
+          "</div>"
+        );
+      })
+      .join("");
+
+    const counterHtml =
+      '<span class="mission-counter-pill">닫은 알림 ' +
+      closedCount +
+      " / " +
+      totalToClose +
+      "</span>";
+
+    return renderMissionShell(
+      value,
+      counterHtml,
+      '<div class="notif-list">' + listHtml + "</div>",
+      renderMissionResultBox(
+        prog,
+        mission,
+        "수학 수업과 상관없는 알림의 ✕ 버튼을 눌러 닫아 보세요. (" + closedCount + "/" + totalToClose + ")"
+      )
+    );
+  }
+
+  // 포용성: 속상한 말을 친절한 말로 바꾸기
+  function renderRewriteMissionScreen(value) {
+    const mission = value.mission;
+    const items = mission.items || [];
+    const prog = getMissionProgress(value.id);
+    const displayOrder =
+      Array.isArray(mission.displayOrder) && mission.displayOrder.length === items.length
+        ? mission.displayOrder
+        : items.map(function (_, i) {
+            return i;
+          });
+    const replacedItem =
+      prog.pickedIndex !== null && items[prog.pickedIndex] ? items[prog.pickedIndex] : null;
+
+    const optionsHtml = displayOrder
+      .map(function (itemIdx) {
+        const item = items[itemIdx];
+        const isPickedRight = prog.completed && prog.pickedIndex === itemIdx;
+        const isWrong = prog.wrongIndex === itemIdx;
+        return (
+          '<button type="button" class="rewrite-option' +
+          (isPickedRight ? " is-correct" : "") +
+          (isWrong ? " is-wrong" : "") +
+          '" data-action="pick-rewrite" data-item-index="' +
+          itemIdx +
+          '"' +
+          (prog.completed ? " disabled" : "") +
+          ">" +
+          '<span class="rewrite-option-emoji" aria-hidden="true">' +
+          escapeHtml(item.emoji) +
+          "</span>" +
+          '<span class="rewrite-option-text">"' +
+          escapeHtml(item.text) +
+          '"</span>' +
+          "</button>"
+        );
+      })
+      .join("");
+
+    const draftBubbleClass = "chat-bubble chat-bubble--mine" + (replacedItem ? " is-rewritten" : " is-draft");
+    const draftLabel = replacedItem ? "바꾼 내 말풍선 ✓" : "보내기 전 내 말풍선";
+    const draftText = replacedItem ? replacedItem.text : mission.originalDraft || "";
+
+    const bodyHtml =
+      '<div class="rewrite-layout">' +
+      '<div class="chat-thread" aria-label="모둠 채팅 대화">' +
+      '<div class="chat-row chat-row--partner">' +
+      '<span class="chat-avatar" aria-hidden="true">🧒</span>' +
+      '<div class="chat-bubble chat-bubble--partner">' +
+      '<span class="chat-sender">짝꿍</span>' +
+      '<p class="chat-msg">' +
+      escapeHtml(mission.partnerMessage || "") +
+      "</p>" +
+      "</div>" +
+      "</div>" +
+      '<div class="chat-row chat-row--mine">' +
+      '<div class="' +
+      draftBubbleClass +
+      '">' +
+      '<span class="chat-sender">' +
+      draftLabel +
+      "</span>" +
+      '<p class="chat-msg">"' +
+      escapeHtml(draftText) +
+      '"</p>' +
+      "</div>" +
+      '<span class="chat-avatar chat-avatar--mine" aria-hidden="true">' +
+      (replacedItem ? "🤝" : "💬") +
+      "</span>" +
+      "</div>" +
+      "</div>" +
+      '<div class="rewrite-grid" aria-label="바꿔 넣을 말 고르기">' +
+      optionsHtml +
+      "</div>" +
+      "</div>";
+
+    return renderMissionShell(
+      value,
+      '<span class="mission-counter-pill">' + (prog.completed ? "바꾸기 완료 ✓" : "말 바꾸기") + "</span>",
+      bodyHtml,
+      renderMissionResultBox(prog, mission, "친구를 돕는 따뜻한 말을 눌러 내 말풍선을 바꿔 보세요.")
+    );
+  }
+
+  // 안전성: 사진 속 개인정보 찾아 가리기
+  function renderPrivacyMissionScreen(value) {
+    const mission = value.mission;
+    const items = mission.items || [];
+    const prog = getMissionProgress(value.id);
+    const totalToHide = items.filter(function (it) {
+      return Boolean(it.shouldHide);
+    }).length;
+    const hiddenCount = prog.hiddenIndices.length;
+    const displayOrder =
+      Array.isArray(mission.displayOrder) && mission.displayOrder.length === items.length
+        ? mission.displayOrder
+        : items.map(function (_, i) {
+            return i;
+          });
+
+    const cardsHtml = displayOrder
+      .map(function (itemIdx, slotIdx) {
+        const item = items[itemIdx];
+        const isHidden = prog.hiddenIndices.indexOf(itemIdx) !== -1;
+        const isWrong = prog.wrongIndex === itemIdx;
+        const isWide = slotIdx === 4;
+        const cls =
+          "photo-item" +
+          (isWide ? " photo-item--wide" : "") +
+          (isHidden ? " is-hidden" : "") +
+          (isWrong ? " is-wrong" : "") +
+          (prog.completed && !item.shouldHide ? " is-safe" : "");
+
+        const overlayHtml = isHidden
+          ? '<span class="photo-sticker-mask" aria-hidden="true"><span>🙈</span><strong>가렸어요 ✓</strong></span>'
+          : prog.completed && !item.shouldHide
+          ? '<span class="photo-safe-pill">올려도 괜찮아요</span>'
+          : "";
+
+        return (
+          '<button type="button" class="' +
+          cls +
+          '" data-action="toggle-privacy-item" data-item-index="' +
+          itemIdx +
+          '"' +
+          (isHidden || prog.completed ? " disabled" : "") +
+          ">" +
+          '<span class="photo-item-emoji" aria-hidden="true">' +
+          escapeHtml(item.emoji) +
+          "</span>" +
+          '<span class="photo-item-text">' +
+          escapeHtml(item.text) +
+          "</span>" +
+          overlayHtml +
+          "</button>"
+        );
+      })
+      .join("");
+
+    const counterHtml =
+      '<span class="mission-counter-pill">가린 곳 ' +
+      hiddenCount +
+      " / " +
+      totalToHide +
+      "</span>";
+
+    return renderMissionShell(
+      value,
+      counterHtml,
+      '<div class="photo-preview" aria-label="책상 공부 인증 사진 미리보기">' + cardsHtml + "</div>",
+      renderMissionResultBox(
+        prog,
+        mission,
+        "위험한 개인정보·계정 정보만 눌러 스티커로 가려 보세요. (" + hiddenCount + "/" + totalToHide + ")"
+      )
+    );
+  }
+
+  // 투명성: 내 생각과 AI 도움 나누기 (끌어다 놓기 + 눌러서 넣기 지원)
+  function renderClassifyMissionScreen(value) {
+    const mission = value.mission;
+    const items = mission.items || [];
+    const bins = mission.bins || [];
+    const prog = getMissionProgress(value.id);
+    const displayOrder =
+      Array.isArray(mission.displayOrder) && mission.displayOrder.length === items.length
+        ? mission.displayOrder
+        : items.map(function (_, i) {
+            return i;
+          });
+    const placedCount = Object.keys(prog.placed).length;
+
+    const remainingHtml = displayOrder
+      .filter(function (itemIdx) {
+        return !prog.placed[itemIdx];
+      })
+      .map(function (itemIdx) {
+        const item = items[itemIdx];
+        const isSelected = prog.selectedCardIndex === itemIdx;
+        const isWrong = prog.wrongIndex === itemIdx;
+        return (
+          '<button type="button" class="classify-card' +
+          (isSelected ? " is-selected" : "") +
+          (isWrong ? " is-wrong" : "") +
+          '" data-action="select-classify-card" data-drag-item="' +
+          itemIdx +
+          '" data-item-index="' +
+          itemIdx +
+          '">' +
+          '<span class="classify-card-emoji" aria-hidden="true">' +
+          escapeHtml(item.emoji) +
+          "</span>" +
+          '<span class="classify-card-text">' +
+          escapeHtml(item.text) +
+          "</span>" +
+          "</button>"
+        );
+      })
+      .join("");
+
+    const trayContent = remainingHtml
+      ? remainingHtml
+      : '<p class="classify-all-done">모든 자료 카드를 알맞은 칸에 나누어 놓았어요! 🎉</p>';
+
+    const binsHtml = bins
+      .map(function (bin) {
+        const placedHere = items
+          .map(function (item, idx) {
+            return { item: item, idx: idx };
+          })
+          .filter(function (entry) {
+            return prog.placed[entry.idx] === bin.id;
+          });
+        const isWrongBin = prog.wrongBinId === bin.id;
+        const isTargetReady = prog.selectedCardIndex !== null && !prog.completed;
+        const chipsHtml = placedHere
+          .map(function (entry) {
+            return (
+              '<span class="classify-chip" data-placed-index="' +
+              entry.idx +
+              '">' +
+              '<span aria-hidden="true">' +
+              escapeHtml(entry.item.emoji) +
+              "</span> " +
+              escapeHtml(entry.item.text) +
+              "</span>"
+            );
+          })
+          .join("");
+        const emptyHint = placedHere.length === 0
+          ? '<span class="classify-bin-empty">여기로 카드를 끌어다 놓거나 눌러서 넣어요</span>'
+          : "";
+
+        return (
+          '<div class="classify-bin' +
+          (isWrongBin ? " is-wrong" : "") +
+          (isTargetReady ? " is-ready" : "") +
+          (prog.completed ? " is-complete" : "") +
+          '" data-action="pick-classify-bin" data-bin-id="' +
+          escapeHtml(bin.id) +
+          '" role="button" tabindex="0" aria-label="' +
+          escapeHtml(bin.label) +
+          ' 칸">' +
+          '<div class="classify-bin-head">' +
+          '<span class="classify-bin-emoji" aria-hidden="true">' +
+          escapeHtml(bin.emoji) +
+          "</span>" +
+          '<span class="classify-bin-label">' +
+          escapeHtml(bin.label) +
+          "</span>" +
+          '<span class="classify-bin-count">' +
+          placedHere.length +
+          "</span>" +
+          "</div>" +
+          '<div class="classify-bin-body">' +
+          chipsHtml +
+          emptyHint +
+          "</div>" +
+          "</div>"
+        );
+      })
+      .join("");
+
+    const bodyHtml =
+      '<div class="classify-wrap">' +
+      '<div class="classify-tray" aria-label="나눌 자료 카드">' +
+      trayContent +
+      "</div>" +
+      '<div class="classify-bins">' +
+      binsHtml +
+      "</div>" +
+      "</div>";
+
+    const counterHtml =
+      '<span class="mission-counter-pill">분류한 카드 ' +
+      placedCount +
+      " / " +
+      items.length +
+      "</span>";
+
+    const waitText =
+      prog.selectedCardIndex !== null
+        ? "이제 아래 두 칸 중 알맞은 칸을 눌러 넣어 보세요!"
+        : "카드를 아래 칸으로 끌어다 놓거나, 카드를 누른 뒤 칸을 눌러 보세요.";
+
+    return renderMissionShell(
+      value,
+      counterHtml,
+      bodyHtml,
+      renderMissionResultBox(prog, mission, waitText)
+    );
+  }
+
+  function handleClassifyDrop(itemIdx, binId) {
+    const value = getValue(state.currentValueId);
+    const mission = value && value.mission;
+    if (!mission || mission.type !== "classify") {
+      return;
+    }
+    const prog = getMissionProgress(value.id);
+    if (prog.completed || prog.placed[itemIdx]) {
+      return;
+    }
+    const item = mission.items[itemIdx];
+    if (!item) {
+      return;
+    }
+
+    if (item.target === binId) {
+      prog.placed[itemIdx] = binId;
+      prog.selectedCardIndex = null;
+      prog.wrongIndex = null;
+      prog.wrongBinId = null;
+      prog.showHint = false;
+      if (Object.keys(prog.placed).length === mission.items.length) {
+        prog.completed = true;
+      }
+      render();
+      const chip = appEl.querySelector('[data-placed-index="' + itemIdx + '"]');
+      triggerSquash(chip);
+    } else {
+      prog.wrongIndex = itemIdx;
+      prog.wrongBinId = binId;
+      prog.showHint = true;
+      prog.selectedCardIndex = null;
+      render();
+      replayShake(appEl.querySelector('.classify-card[data-item-index="' + itemIdx + '"]'));
+      replayShake(appEl.querySelector('.classify-bin[data-bin-id="' + binId + '"]'));
+    }
+  }
+
+  function bindClassifyDrag() {
+    const cards = appEl.querySelectorAll(".classify-card[data-drag-item]");
+    const bins = appEl.querySelectorAll(".classify-bin[data-bin-id]");
+    if (!cards.length || !bins.length) {
+      return;
+    }
+
+    function findBinAt(clientX, clientY) {
+      for (let i = 0; i < bins.length; i += 1) {
+        const rect = bins[i].getBoundingClientRect();
+        if (
+          clientX >= rect.left &&
+          clientX <= rect.right &&
+          clientY >= rect.top &&
+          clientY <= rect.bottom
+        ) {
+          return bins[i];
+        }
+      }
+      return null;
+    }
+
+    cards.forEach(function (card) {
+      card.addEventListener("pointerdown", function (e) {
+        if (e.button !== undefined && e.button !== 0 && e.pointerType === "mouse") {
+          return;
+        }
+        const itemIdx = Number(card.getAttribute("data-drag-item"));
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const rect = card.getBoundingClientRect();
+        const offsetX = startX - rect.left;
+        const offsetY = startY - rect.top;
+        let dragging = false;
+        let ghost = null;
+        let hoveredBin = null;
+
+        try {
+          card.setPointerCapture(e.pointerId);
+        } catch (_) {
+          // 무시
+        }
+
+        function setHovered(binEl) {
+          if (hoveredBin === binEl) {
+            return;
+          }
+          if (hoveredBin) {
+            hoveredBin.classList.remove("is-drop-hover");
+          }
+          hoveredBin = binEl;
+          if (hoveredBin) {
+            hoveredBin.classList.add("is-drop-hover");
+          }
+        }
+
+        function cleanup() {
+          card.removeEventListener("pointermove", onMove);
+          card.removeEventListener("pointerup", onUp);
+          card.removeEventListener("pointercancel", onCancel);
+          card.classList.remove("is-dragging-source");
+          setHovered(null);
+          if (ghost && ghost.parentNode) {
+            ghost.parentNode.removeChild(ghost);
+          }
+          ghost = null;
+        }
+
+        function onMove(ev) {
+          const dx = ev.clientX - startX;
+          const dy = ev.clientY - startY;
+          if (!dragging && Math.hypot(dx, dy) > 8) {
+            dragging = true;
+            ghost = card.cloneNode(true);
+            ghost.classList.remove("is-wrong", "is-selected");
+            ghost.classList.add("drag-ghost");
+            ghost.style.width = rect.width + "px";
+            ghost.style.height = rect.height + "px";
+            document.body.appendChild(ghost);
+            card.classList.add("is-dragging-source");
+          }
+          if (dragging && ghost) {
+            ev.preventDefault();
+            ghost.style.left = ev.clientX - offsetX + "px";
+            ghost.style.top = ev.clientY - offsetY + "px";
+            setHovered(findBinAt(ev.clientX, ev.clientY));
+          }
+        }
+
+        function onUp(ev) {
+          const wasDragging = dragging;
+          const dropBin = wasDragging ? findBinAt(ev.clientX, ev.clientY) : null;
+          cleanup();
+          if (wasDragging) {
+            if (dropBin) {
+              card.setAttribute("data-skip-click", "1");
+              handleClassifyDrop(itemIdx, dropBin.getAttribute("data-bin-id"));
+            } else {
+              card.setAttribute("data-skip-click", "1");
+              setTimeout(function () {
+                card.removeAttribute("data-skip-click");
+              }, 80);
+            }
+          }
+        }
+
+        function onCancel() {
+          cleanup();
+        }
+
+        card.addEventListener("pointermove", onMove);
+        card.addEventListener("pointerup", onUp);
+        card.addEventListener("pointercancel", onCancel);
+      });
+    });
+  }
+
   function renderMissionScreen(value) {
     const mission = value.mission;
+    if (mission && mission.type === "order") {
+      return renderOrderMissionScreen(value);
+    }
+    if (mission && mission.type === "notifications") {
+      return renderNotificationsMissionScreen(value);
+    }
+    if (mission && mission.type === "rewrite") {
+      return renderRewriteMissionScreen(value);
+    }
+    if (mission && mission.type === "privacy") {
+      return renderPrivacyMissionScreen(value);
+    }
+    if (mission && mission.type === "classify") {
+      return renderClassifyMissionScreen(value);
+    }
+
     const picked = state.missionChoice[value.id];
     const hasAnswer = typeof mission.answerIndex === "number" && mission.answerIndex >= 0;
     const optionsHtml = (mission.options || [])
@@ -1189,6 +2008,9 @@
       case "comic-gallery":
         html = renderComicGalleryScreen();
         break;
+      case "mission-gallery":
+        html = renderMissionGalleryScreen();
+        break;
       case "board":
         html = renderBoardScreen();
         break;
@@ -1227,6 +2049,8 @@
 
     if (state.screen === "comic") {
       startComicPlayback(currentValue);
+    } else if (state.screen === "mission" && currentValue && currentValue.mission && currentValue.mission.type === "classify") {
+      bindClassifyDrag();
     } else if (state.screen === "badge") {
       launchConfetti(currentValue);
     } else if (state.screen === "certificate") {
@@ -1735,14 +2559,6 @@
         }
         drawContainedImage(ctx, bImg, bx - 4, by - 4, bs + 8, bs + 8, false);
         ctx.restore();
-        if (v.badge && v.badge.isAiGenerated) {
-          ctx.font = "11px " + fontBody;
-          ctx.fillStyle = "#7C8092";
-          ctx.textAlign = "center";
-          ctx.textBaseline = "top";
-          ctx.fillText(DATA.aiCreditText, cx + colW / 2, by + bs + 2);
-          nameOffsetY = by + bs + 20;
-        }
       } else {
         drawRoundRect(ctx, bx, by, bs, bs, 28);
         const bGrad = ctx.createLinearGradient(0, by, 0, by + bs);
@@ -1985,6 +2801,29 @@
       return;
     }
 
+    if (action === "go-mission-gallery") {
+      runWithSquash(btn, function () {
+        state.missionMode = "gallery";
+        state.currentValueId = null;
+        state.screen = "mission-gallery";
+        render();
+      });
+      return;
+    }
+
+    if (action === "open-gallery-mission") {
+      const valueId = btn.getAttribute("data-value-id");
+      runWithSquash(btn, function () {
+        const value = getValue(valueId);
+        state.missionMode = "gallery";
+        delete state.missionProgress["gallery:" + value.id];
+        state.currentValueId = value.id;
+        state.screen = "mission";
+        render();
+      });
+      return;
+    }
+
     if (action === "go-board") {
       // 학습 흐름의 만화 재생 중에는 학생이 건너뛰지 못하게 막음
       if (state.screen === "comic" && state.comicMode !== "gallery") {
@@ -1992,6 +2831,7 @@
       }
       runWithSquash(btn, function () {
         state.comicMode = "lesson";
+        state.missionMode = "lesson";
         state.screen = "board";
         state.currentValueId = null;
         render();
@@ -2004,6 +2844,7 @@
       runWithSquash(btn, function () {
         const value = getValue(valueId);
         state.comicMode = "lesson";
+        state.missionMode = "lesson";
         state.currentValueId = value.id;
         state.comicIndex = 0;
         const steps = getValueSteps(value);
@@ -2021,9 +2862,197 @@
           state.comicMode = "lesson";
           state.comicIndex = 0;
         }
+        state.missionMode = "lesson";
         state.screen = step;
         render();
       });
+      return;
+    }
+
+    if (action === "pick-order-item") {
+      const value = getValue(state.currentValueId);
+      const mission = value && value.mission;
+      if (!mission || mission.type !== "order") {
+        return;
+      }
+      const prog = getMissionProgress(value.id);
+      if (prog.completed) {
+        return;
+      }
+      const itemIdx = Number(btn.getAttribute("data-item-index"));
+      const item = mission.items[itemIdx];
+      if (!item || prog.pickedOrder.indexOf(itemIdx) !== -1) {
+        return;
+      }
+
+      const expectedOrder = prog.pickedOrder.length + 1;
+      if (item.order === expectedOrder) {
+        prog.pickedOrder.push(itemIdx);
+        prog.wrongIndex = null;
+        prog.showHint = false;
+        if (prog.pickedOrder.length === mission.items.length) {
+          prog.completed = true;
+        }
+        render();
+        const refreshed = appEl.querySelector(
+          '[data-action="pick-order-item"][data-item-index="' + itemIdx + '"]'
+        );
+        triggerSquash(refreshed);
+      } else {
+        prog.wrongIndex = itemIdx;
+        prog.showHint = true;
+        render();
+        const wrongEl = appEl.querySelector(
+          '[data-action="pick-order-item"][data-item-index="' + itemIdx + '"]'
+        );
+        replayShake(wrongEl);
+      }
+      return;
+    }
+
+    if (action === "close-notification") {
+      const value = getValue(state.currentValueId);
+      const mission = value && value.mission;
+      if (!mission || mission.type !== "notifications") {
+        return;
+      }
+      const prog = getMissionProgress(value.id);
+      if (prog.completed) {
+        return;
+      }
+      const itemIdx = Number(btn.getAttribute("data-item-index"));
+      const item = mission.items[itemIdx];
+      if (!item || prog.closedIndices.indexOf(itemIdx) !== -1) {
+        return;
+      }
+      const totalToClose = mission.items.filter(function (it) {
+        return Boolean(it.shouldClose);
+      }).length;
+      if (item.shouldClose) {
+        prog.closedIndices.push(itemIdx);
+        prog.wrongIndex = null;
+        prog.showHint = false;
+        if (prog.closedIndices.length === totalToClose) {
+          prog.completed = true;
+        }
+        render();
+        const row = appEl.querySelector('.notif-item[data-notif-index="' + itemIdx + '"]');
+        triggerSquash(row);
+      } else {
+        prog.wrongIndex = itemIdx;
+        prog.showHint = true;
+        render();
+        replayShake(appEl.querySelector('.notif-item[data-notif-index="' + itemIdx + '"]'));
+      }
+      return;
+    }
+
+    if (action === "pick-rewrite") {
+      const value = getValue(state.currentValueId);
+      const mission = value && value.mission;
+      if (!mission || mission.type !== "rewrite") {
+        return;
+      }
+      const prog = getMissionProgress(value.id);
+      if (prog.completed) {
+        return;
+      }
+      const itemIdx = Number(btn.getAttribute("data-item-index"));
+      const item = mission.items[itemIdx];
+      if (!item) {
+        return;
+      }
+      if (item.isCorrect) {
+        prog.pickedIndex = itemIdx;
+        prog.wrongIndex = null;
+        prog.showHint = false;
+        prog.completed = true;
+        render();
+        triggerSquash(appEl.querySelector('.chat-bubble--mine'));
+        triggerSquash(appEl.querySelector('[data-action="pick-rewrite"][data-item-index="' + itemIdx + '"]'));
+      } else {
+        prog.wrongIndex = itemIdx;
+        prog.showHint = true;
+        render();
+        replayShake(appEl.querySelector('[data-action="pick-rewrite"][data-item-index="' + itemIdx + '"]'));
+      }
+      return;
+    }
+
+    if (action === "toggle-privacy-item") {
+      const value = getValue(state.currentValueId);
+      const mission = value && value.mission;
+      if (!mission || mission.type !== "privacy") {
+        return;
+      }
+      const prog = getMissionProgress(value.id);
+      if (prog.completed) {
+        return;
+      }
+      const itemIdx = Number(btn.getAttribute("data-item-index"));
+      const item = mission.items[itemIdx];
+      if (!item || prog.hiddenIndices.indexOf(itemIdx) !== -1) {
+        return;
+      }
+      const totalToHide = mission.items.filter(function (it) {
+        return Boolean(it.shouldHide);
+      }).length;
+      if (item.shouldHide) {
+        prog.hiddenIndices.push(itemIdx);
+        prog.wrongIndex = null;
+        prog.showHint = false;
+        if (prog.hiddenIndices.length === totalToHide) {
+          prog.completed = true;
+        }
+        render();
+        triggerSquash(appEl.querySelector('[data-action="toggle-privacy-item"][data-item-index="' + itemIdx + '"]'));
+      } else {
+        prog.wrongIndex = itemIdx;
+        prog.showHint = true;
+        render();
+        replayShake(appEl.querySelector('[data-action="toggle-privacy-item"][data-item-index="' + itemIdx + '"]'));
+      }
+      return;
+    }
+
+    if (action === "select-classify-card") {
+      if (btn.getAttribute("data-skip-click") === "1") {
+        btn.removeAttribute("data-skip-click");
+        return;
+      }
+      const value = getValue(state.currentValueId);
+      const mission = value && value.mission;
+      if (!mission || mission.type !== "classify") {
+        return;
+      }
+      const prog = getMissionProgress(value.id);
+      if (prog.completed) {
+        return;
+      }
+      const itemIdx = Number(btn.getAttribute("data-item-index"));
+      if (prog.placed[itemIdx]) {
+        return;
+      }
+      prog.selectedCardIndex = prog.selectedCardIndex === itemIdx ? null : itemIdx;
+      prog.wrongIndex = null;
+      prog.wrongBinId = null;
+      render();
+      triggerSquash(appEl.querySelector('.classify-card[data-item-index="' + itemIdx + '"]'));
+      return;
+    }
+
+    if (action === "pick-classify-bin") {
+      const value = getValue(state.currentValueId);
+      const mission = value && value.mission;
+      if (!mission || mission.type !== "classify") {
+        return;
+      }
+      const prog = getMissionProgress(value.id);
+      if (prog.completed || prog.selectedCardIndex === null) {
+        return;
+      }
+      const binId = btn.getAttribute("data-bin-id");
+      handleClassifyDrop(prog.selectedCardIndex, binId);
       return;
     }
 
@@ -2096,6 +3125,7 @@
       runWithSquash(btn, function () {
         state.earnedBadges = {};
         state.missionChoice = {};
+        state.missionProgress = {};
         state.studentName = "";
         state.signatureStrokes = [];
         state.certAlertField = "";
@@ -2105,6 +3135,8 @@
             return false;
           });
         });
+        state.comicMode = "lesson";
+        state.missionMode = "lesson";
         state.screen = "start";
         render();
       });
