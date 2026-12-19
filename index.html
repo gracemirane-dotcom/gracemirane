@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>서울신천초등학교 AI·에듀테크 활용 약속</title>
+    <meta
+      name="description"
+      content="서울특별시교육청 「AI·에듀테크 공교육 도입 및 활용 가이드라인」을 바탕으로 만든 초등학생 참여형 클레이 보드게임 공방 다짐 웹앱입니다."
+    />
+    <meta property="og:title" content="서울신천초등학교 AI·에듀테크 활용 약속" />
+    <meta
+      property="og:description"
+      content="서울특별시교육청 「AI·에듀테크 공교육 도입 및 활용 가이드라인」을 바탕으로 만든 초등학생 참여형 클레이 보드게임 공방 다짐 웹앱입니다."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+
+    <!-- 주아체(제목) + 고운돋움(본문) 웹폰트 (오프라인일 경우 기본 한글 둥근 글꼴로 자동 대체) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=Jua&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- 상대 경로 스타일시트 -->
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main class="viewport">
+      <div id="stage" class="stage" aria-live="polite">
+        <div class="clay-orb clay-orb--mint" aria-hidden="true"></div>
+        <div class="clay-orb clay-orb--butter" aria-hidden="true"></div>
+        <div class="clay-orb clay-orb--pink" aria-hidden="true"></div>
+        <div class="clay-orb clay-orb--sky" aria-hidden="true"></div>
+        <div id="app" style="position:relative;z-index:1;width:100%;height:100%;"></div>
+      </div>
+    </main>
+
+    <!-- 상대 경로 순수 JavaScript (data.js에서 모든 내용을 수정할 수 있습니다) -->
+    <script src="data.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
