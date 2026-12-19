@@ -338,7 +338,7 @@ window.APP_DATA = {
           },
           {
             speaker: "민지",
-            text: "어? 이상한 화면이 떴네… 혼자 숨길까?",
+            text: "어? 이상한 화면이 떴네… 조용히 넘어갈까?",
             pos: "top-left",
             tail: "bottom-right"
           },

@@ -28,8 +28,23 @@
     comicIndex: 0,
     comicMode: "lesson", // "lesson" | "gallery"
     missionMode: "lesson", // "lesson" | "gallery"
+    certMode: "lesson", // "lesson" | "preview"
     soundEnabled: true
   };
+
+  const PREVIEW_SIGN_STROKES = [
+    [
+      { x: 0.22, y: 0.68 },
+      { x: 0.27, y: 0.34 },
+      { x: 0.33, y: 0.64 },
+      { x: 0.4, y: 0.38 },
+      { x: 0.46, y: 0.62 },
+      { x: 0.54, y: 0.42 },
+      { x: 0.61, y: 0.6 },
+      { x: 0.72, y: 0.48 },
+      { x: 0.79, y: 0.54 }
+    ]
+  ];
 
   const COMIC_PANEL_MS = 4000;
   let activeConfettiRaf = null;
@@ -393,6 +408,7 @@
       '<div class="start-sub-actions">' +
       '<button type="button" class="btn btn--secondary btn--sm start-gallery-btn" data-action="go-comic-gallery">만화 모아보기</button>' +
       '<button type="button" class="btn btn--secondary btn--sm start-gallery-btn" data-action="go-mission-gallery">미션 모아보기</button>' +
+      '<button type="button" class="btn btn--secondary btn--sm start-gallery-btn" data-action="go-cert-preview">인증서 예시 보기</button>' +
       "</div>" +
       "</div>" +
       "</div>" +
@@ -1885,9 +1901,10 @@
 
   // ---------------- 화면 8: 다짐서 (보드게임 규칙판형 가로 5칸 + 하단 서명) ----------------
   function renderCertificateScreen() {
+    const isPreview = state.certMode === "preview";
     const columnsHtml = DATA.values
       .map(function (v) {
-        const earned = Boolean(state.earnedBadges[v.id]);
+        const earned = isPreview ? true : Boolean(state.earnedBadges[v.id]);
         const styleVars =
           "--col-soft:" + v.colorSoft + ";--col-ink:" + v.ink + ";";
         const pledgeItems = v.pledges
@@ -1921,9 +1938,44 @@
       .join("");
 
     const nameAlert =
-      state.certAlertField === "name" || state.certAlertField === "both";
+      !isPreview && (state.certAlertField === "name" || state.certAlertField === "both");
     const signAlert =
-      state.certAlertField === "sign" || state.certAlertField === "both";
+      !isPreview && (state.certAlertField === "sign" || state.certAlertField === "both");
+    const previewPillHtml = isPreview
+      ? '<span class="cert-preview-pill">인증서 예시</span>'
+      : "";
+
+    const nameInputHtml = isPreview
+      ? '<input id="studentNameInput" class="cert-name-input cert-name-input--preview" type="text" value="신천초 어린이 (예시)" readonly aria-readonly="true" />'
+      : '<input id="studentNameInput" class="cert-name-input" type="text" maxlength="20" placeholder="이름을 적어 주세요" value="' +
+        escapeHtml(state.studentName) +
+        '" autocomplete="off" />';
+
+    const clearBtnHtml = isPreview
+      ? '<span class="cert-preview-tag">예시 서명</span>'
+      : '<button type="button" class="cert-clear-btn" data-action="clear-sign">지우기</button>';
+
+    const signPlaceholderHtml = isPreview
+      ? ""
+      : '<span id="signPlaceholder" class="cert-sign-placeholder"' +
+        (state.signatureStrokes.length > 0 ? ' style="display:none;"' : "") +
+        ">여기에 손가락이나 마우스로 서명해 주세요</span>";
+
+    const actionsHtml = isPreview
+      ? '<div class="cert-actions">' +
+        '<span class="cert-preview-note">배지 5개를 모두 모으면 내 이름과 서명으로 다짐서를 만들어 PNG로 저장할 수 있어요.</span>' +
+        '<div class="cert-actions-right">' +
+        '<button type="button" class="btn btn--secondary btn--sm" data-action="go-start">처음으로 돌아가기</button>' +
+        '<button type="button" class="btn btn--primary btn--sm" data-action="go-board">보드게임 시작하기</button>' +
+        "</div>" +
+        "</div>"
+      : '<div class="cert-actions">' +
+        '<button type="button" class="btn btn--secondary btn--sm" data-action="go-board">보드판</button>' +
+        '<div class="cert-actions-right">' +
+        '<button type="button" class="btn btn--secondary btn--sm" data-action="reset-all">처음부터 다시</button>' +
+        '<button type="button" class="btn btn--primary" data-action="download-png">PNG로 내려받기</button>' +
+        "</div>" +
+        "</div>";
 
     return (
       '<section class="screen cert-screen">' +
@@ -1935,9 +1987,12 @@
       '<p class="cert-school">' +
       escapeHtml(DATA.schoolName) +
       "</p>" +
+      '<div class="cert-title-row">' +
       '<h1 class="cert-title">' +
       escapeHtml(DATA.certificateTitle) +
       "</h1>" +
+      previewPillHtml +
+      "</div>" +
       "</div>" +
       "</div>" +
       '<div class="cert-header-right">' +
@@ -1963,33 +2018,25 @@
       (nameAlert ? "is-alert" : "") +
       '" id="certNameField">' +
       '<label class="cert-label" for="studentNameInput">이름</label>' +
-      '<input id="studentNameInput" class="cert-name-input" type="text" maxlength="20" placeholder="이름을 적어 주세요" value="' +
-      escapeHtml(state.studentName) +
-      '" autocomplete="off" />' +
+      nameInputHtml +
       "</div>" +
       '<div class="cert-field ' +
       (signAlert ? "is-alert" : "") +
       '" id="certSignField">' +
       '<div class="cert-label-row">' +
       '<span class="cert-label">서명</span>' +
-      '<button type="button" class="cert-clear-btn" data-action="clear-sign">지우기</button>' +
+      clearBtnHtml +
       "</div>" +
       '<div class="cert-sign-pad-wrap">' +
-      '<canvas id="signCanvas" class="cert-sign-canvas" aria-label="서명 입력 패드"></canvas>' +
-      '<span id="signPlaceholder" class="cert-sign-placeholder"' +
-      (state.signatureStrokes.length > 0 ? ' style="display:none;"' : "") +
-      ">여기에 손가락이나 마우스로 서명해 주세요</span>" +
+      '<canvas id="signCanvas" class="cert-sign-canvas' +
+      (isPreview ? " is-preview" : "") +
+      '" aria-label="서명 입력 패드"></canvas>' +
+      signPlaceholderHtml +
       "</div>" +
       "</div>" +
       "</div>" +
       "</div>" +
-      '<div class="cert-actions">' +
-      '<button type="button" class="btn btn--secondary btn--sm" data-action="go-board">보드판</button>' +
-      '<div class="cert-actions-right">' +
-      '<button type="button" class="btn btn--secondary btn--sm" data-action="reset-all">처음부터 다시</button>' +
-      '<button type="button" class="btn btn--primary" data-action="download-png">PNG로 내려받기</button>' +
-      "</div>" +
-      "</div>" +
+      actionsHtml +
       "</section>"
     );
   }
@@ -2195,7 +2242,9 @@
     const canvas = document.getElementById("signCanvas");
     const placeholder = document.getElementById("signPlaceholder");
 
-    if (nameInput) {
+    const isPreview = state.certMode === "preview";
+
+    if (nameInput && !isPreview) {
       nameInput.addEventListener("input", function () {
         state.studentName = nameInput.value;
         if (state.studentName.trim().length > 0 && nameField) {
@@ -2216,7 +2265,19 @@
       canvas.width = Math.max(1, Math.floor(rect.width * dpr));
       canvas.height = Math.max(1, Math.floor(rect.height * dpr));
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      drawStrokes(ctx, rect.width, rect.height, "#2D2642", 2.8);
+      drawStrokes(
+        ctx,
+        rect.width,
+        rect.height,
+        isPreview ? "#8F6EF2" : "#2D2642",
+        2.8,
+        isPreview ? PREVIEW_SIGN_STROKES : state.signatureStrokes
+      );
+    }
+
+    if (isPreview) {
+      requestAnimationFrame(resizeAndRedraw);
+      return;
     }
 
     function getNormPoint(e) {
@@ -2273,15 +2334,16 @@
     requestAnimationFrame(resizeAndRedraw);
   }
 
-  function drawStrokes(ctx, w, h, color, lineWidth) {
+  function drawStrokes(ctx, w, h, color, lineWidth, strokeList) {
+    const list = strokeList || state.signatureStrokes;
     ctx.save();
     ctx.strokeStyle = color;
     ctx.lineWidth = lineWidth;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
 
-    for (let i = 0; i < state.signatureStrokes.length; i += 1) {
-      const pts = state.signatureStrokes[i];
+    for (let i = 0; i < list.length; i += 1) {
+      const pts = list[i];
       if (!pts || pts.length === 0) {
         continue;
       }
@@ -2771,7 +2833,18 @@
 
     if (action === "go-start") {
       runWithSquash(btn, function () {
+        state.certMode = "lesson";
         state.screen = "start";
+        render();
+      });
+      return;
+    }
+
+    if (action === "go-cert-preview") {
+      runWithSquash(btn, function () {
+        state.certMode = "preview";
+        state.certAlertField = "";
+        state.screen = "certificate";
         render();
       });
       return;
@@ -2832,6 +2905,7 @@
       runWithSquash(btn, function () {
         state.comicMode = "lesson";
         state.missionMode = "lesson";
+        state.certMode = "lesson";
         state.screen = "board";
         state.currentValueId = null;
         render();
@@ -3092,6 +3166,7 @@
 
     if (action === "go-certificate") {
       runWithSquash(btn, function () {
+        state.certMode = "lesson";
         state.certAlertField = "";
         state.screen = "certificate";
         render();
@@ -3137,6 +3212,7 @@
         });
         state.comicMode = "lesson";
         state.missionMode = "lesson";
+        state.certMode = "lesson";
         state.screen = "start";
         render();
       });
@@ -3154,7 +3230,15 @@
         canvas.width = Math.max(1, Math.floor(rect.width * dpr));
         canvas.height = Math.max(1, Math.floor(rect.height * dpr));
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        drawStrokes(ctx, rect.width, rect.height, "#2D2642", 2.8);
+        const isPreview = state.certMode === "preview";
+        drawStrokes(
+          ctx,
+          rect.width,
+          rect.height,
+          isPreview ? "#8F6EF2" : "#2D2642",
+          2.8,
+          isPreview ? PREVIEW_SIGN_STROKES : state.signatureStrokes
+        );
       }
     }
   });
